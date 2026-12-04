@@ -7,6 +7,7 @@ on:
   push:
     branches: [dev]
     paths:
+      - '.github/workflows/update-pages.yml'
       - 'data/**'
       - 'web/**'
       - 'scripts/**'
@@ -15,9 +16,7 @@ on:
       - '!scripts/build_helpers/**'
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: pages
@@ -26,6 +25,8 @@ concurrency:
 jobs:
   update-data:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       data-changed: ${{ steps.commit.outputs.changed }}
     steps:
@@ -38,9 +39,9 @@ jobs:
       - name: Run incremental update
         working-directory: scripts
         run: |
-          # Exit 0 = data changed, 2 = no changes, 1 = real error
+          # Exit codes: 0 = data changed, 2 = no changes, 1 = error.
           python update_data.py && exit_code=0 || exit_code=$?
-          if [ $exit_code -eq 1 ]; then
+          if [ "$exit_code" -eq 1 ]; then
             echo "::error::update_data.py failed with an error"
             exit 1
           fi
@@ -60,23 +61,22 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
-  deploy-pages:
+  build-pages:
     if: ${{ github.repository == 'AweYuki/GKI_KernelSU_SUSFS' }}
     needs: update-data
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: read
+    outputs:
+      artifact-name: ${{ steps.artifact.outputs.name }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: dev
 
-      - name: Pull latest data
-        run: git pull origin dev
-
       - name: Copy data to web directory
-        run: cp -r data/ web/data/
+        run: cp -r data/. web/data/
 
       # Build frontend assets (webpack bundles JS/SCSS -> dist/)
       - uses: actions/setup-node@v7
@@ -93,12 +93,47 @@ jobs:
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
+      # Use a new name on full re-runs; reuse the build job's artifact when re-running deploy only.
+      - name: Set Pages artifact name
+        id: artifact
+        run: echo "name=github-pages-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
+          name: ${{ steps.artifact.outputs.name }}
           path: web
 
+  deploy-pages:
+    needs: build-pages
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build-pages.outputs.artifact-name }}
+
+      # Artifact may not appear in the deployment service list yet; skip retry if a deployment was already created.
+      - name: Wait for Pages artifact visibility
+        if: steps.deployment.outcome == 'failure' && steps.deployment.outputs.page_url == ''
+        id: wait
+        run: sleep 60
+
+      - name: Retry GitHub Pages deployment
+        if: steps.wait.outcome == 'success'
+        id: retry
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.build-pages.outputs.artifact-name }}
+
+      - name: Report failed Pages deployment
+        if: steps.deployment.outcome == 'failure' && steps.deployment.outputs.page_url != ''
+        run: exit 1
