@@ -228,6 +228,61 @@ fi
 # Generic WildKernels trace-hook include context restoration (handles any newly dropped <trace/hooks/*.h> lines & stubs missing headers)
 python3 "$FIXES_DIR/susfs_restore_context.py" "$SUSFS_PATCH" "$PWD"
 
+# Adjust only the affected patch hunks, preserving original kernel error checks and CLI options.
+PATCH_CONTEXT_FIX=""
+case "$KERNEL_VERSION" in
+  5.10|5.15)
+    # LTS backported early exit on vfs_getattr failure.
+    if [[ -f fs/stat.c ]] && perl -0777 -ne 'exit !/\terror = vfs_getattr\(&path, stat, request_mask, flags\);\n\tif \(error\)\n\t\tgoto out_path;\n/' fs/stat.c; then
+      PATCH_CONTEXT_FIX=stat
+    fi
+    ;;
+  6.1)
+    # Early 6.1 lacks --lto-clang; do not rely on it as patch context.
+    if [[ -f scripts/kallsyms.c ]] && ! grep -qE '"lto-clang",[[:space:]]+no_argument' scripts/kallsyms.c; then
+      PATCH_CONTEXT_FIX=lto
+    fi
+    ;;
+  6.6|6.12)
+    # New loop appears before existing p declaration; declare loop variable separately.
+    PATCH_CONTEXT_FIX=loop
+    ;;
+esac
+if [[ -n "$PATCH_CONTEXT_FIX" ]]; then
+  PATCH_CONTEXT_FIX="$PATCH_CONTEXT_FIX" perl -0777 -i -pe '
+    my $fix = $ENV{PATCH_CONTEXT_FIX};
+    my $file = $fix eq "stat" ? "fs/stat.c" : "scripts/kallsyms.c";
+    my @sections = split /(?=^diff --git )/m;
+    my $original = $_;
+    for my $section (@sections) {
+      next unless $section =~ m{\Adiff --git a/\Q$file\E b/\Q$file\E\n};
+      if ($fix eq "loop") {
+        $section =~ s/^\+\t\tfor \(p = ksu_susfs_prefixes; \*p; p\+\+\)\n/+\t\tfor (const char * const *p = ksu_susfs_prefixes; *p; p++)\n/gm;
+        next;
+      }
+      my @hunks = split /(?=^@@ )/m, $section;
+      for my $hunk (@hunks) {
+        next unless $hunk =~ /\A@@ /;
+        my $delta = 0;
+        if ($fix eq "stat") {
+          my $guard = " \tif (error)\n \t\tgoto out_path;\n";
+          if (index($hunk, $guard) < 0 && $hunk =~ s/^( \terror = vfs_getattr\(&path, stat, request_mask, flags\);\n)/$1$guard/m) {
+            $delta = 2;
+          }
+        } elsif ($hunk =~ s/^ \t\t\t\{"lto-clang",       no_argument, &lto_clang,       1\},\n//m) {
+          $delta = -1;
+        } elsif ($hunk =~ /^\+static int ksu_susfs_symbol_hide;/m) {
+          $hunk =~ s/ \[--lto-clang\]//g;
+        }
+        # Adjust hunk line counts on both sides when shared context changes.
+        $hunk =~ s/\A(@@ -\d+,)(\d+)( \+\d+,)(\d+)( @@)/$1.($2+$delta).$3.($4+$delta).$5/e if $delta;
+      }
+      $section = join "", @hunks;
+    }
+    $_ = join "", @sections;
+    print STDERR "Adapted SUSFS stat or kallsyms patch context\n" if $_ ne $original;
+  ' "$SUSFS_PATCH"
+fi
 patch -p1 < "$SUSFS_PATCH" || true
 
 # Widen fanotify_fdinfo() to 3 arguments when SUSFS widens show_fdinfo() (needed if CONFIG_FANOTIFY is enabled)

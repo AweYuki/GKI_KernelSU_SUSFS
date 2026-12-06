@@ -27,19 +27,28 @@ runs:
           echo "f2fs-\$(CONFIG_F2FS_IOSTAT) += iostat.o" >> "fs/f2fs/Makefile"
         fi
 
-        cp -r $SUKISU_PATCHES/other/zram/lz4k/include/linux/* ./include/linux/
-        cp -r $SUKISU_PATCHES/other/zram/lz4k/lib/* ./lib/
-        cp -r $SUKISU_PATCHES/other/zram/lz4k/crypto/* ./crypto/
-        cp -r $SUKISU_PATCHES/other/zram/lz4k_oplus ./lib/
+        ZRAM_PATCH_DIR="$SUKISU_PATCHES/other/zram/zram_patch/${{ inputs.kernel_version }}"
+        if [ -d "$ZRAM_PATCH_DIR" ]; then
+          cp -r $SUKISU_PATCHES/other/zram/lz4k/include/linux/* ./include/linux/
+          cp -r $SUKISU_PATCHES/other/zram/lz4k/lib/* ./lib/
+          cp -r $SUKISU_PATCHES/other/zram/lz4k/crypto/* ./crypto/
+          cp -r $SUKISU_PATCHES/other/zram/lz4k_oplus ./lib/
 
-        cp $SUKISU_PATCHES/other/zram/zram_patch/${{ inputs.kernel_version }}/lz4kd.patch ./
-        if ! patch -p1 -F 3 < lz4kd.patch; then
-          echo "::warning::Failed to apply lz4kd.patch; may already be applied or context mismatched"
-        fi
+          if [ -f "$ZRAM_PATCH_DIR/lz4kd.patch" ]; then
+            cp "$ZRAM_PATCH_DIR/lz4kd.patch" ./
+            if ! patch -p1 -F 3 < lz4kd.patch; then
+              echo "::warning::Failed to apply lz4kd.patch; may already be applied or context mismatched"
+            fi
+          fi
 
-        cp $SUKISU_PATCHES/other/zram/zram_patch/${{ inputs.kernel_version }}/lz4k_oplus.patch ./
-        if ! patch -p1 -F 3 < lz4k_oplus.patch; then
-          echo "::warning::Failed to apply lz4k_oplus.patch; may already be applied or context mismatched"
+          if [ -f "$ZRAM_PATCH_DIR/lz4k_oplus.patch" ]; then
+            cp "$ZRAM_PATCH_DIR/lz4k_oplus.patch" ./
+            if ! patch -p1 -F 3 < lz4k_oplus.patch; then
+              echo "::warning::Failed to apply lz4k_oplus.patch; may already be applied or context mismatched"
+            fi
+          fi
+        else
+          echo "::warning::No SukiSU zram_patch directory for kernel ${{ inputs.kernel_version }}; skipping LZ4K/LZ4KD/LZ4K_OPLUS patches"
         fi
 
     - name: Configure ZRAM options
@@ -71,10 +80,19 @@ runs:
           sed -i 's/CONFIG_ZRAM=m/CONFIG_ZRAM=y/g' "$CONFIG_FILE"
         fi
 
-        if [ "${{ inputs.android_version }}" = "android14" ] || [ "${{ inputs.android_version }}" = "android15" ]; then
-          sed -i 's/"drivers\/block\/zram\/zram\.ko",//g; s/"mm\/zsmalloc\.ko",//g' "$KERNEL_ROOT/common/modules.bzl"
+        if [ "${{ inputs.android_version }}" = "android14" ] || [ "${{ inputs.android_version }}" = "android15" ] || [ "${{ inputs.android_version }}" = "android16" ]; then
+          if [ -f "$KERNEL_ROOT/common/modules.bzl" ]; then
+            sed -i 's/"drivers\/block\/zram\/zram\.ko",//g; s/"mm\/zsmalloc\.ko",//g' "$KERNEL_ROOT/common/modules.bzl"
+          fi
         fi
 
         if grep -q "CONFIG_ZSMALLOC=y" "$CONFIG_FILE" && grep -q "CONFIG_ZRAM=y" "$CONFIG_FILE"; then
-          cat "$ZZH_PATCHES/config/zram.config" >> "$CONFIG_FILE"
+          if [ -d "$SUKISU_PATCHES/other/zram/zram_patch/${{ inputs.kernel_version }}" ]; then
+            cat "$ZZH_PATCHES/config/zram.config" >> "$CONFIG_FILE"
+          else
+            cat >> "$CONFIG_FILE" <<'EOF'
+        CONFIG_CRYPTO_LZ4HC=y
+        CONFIG_CRYPTO_842=y
+        EOF
+          fi
         fi
