@@ -613,24 +613,11 @@ jobs:
             if [ -f "$KSU_KCONFIG" ] && grep -qE '^[[:space:]]*(menuconfig|config)[[:space:]]+KSU_TOOLKIT_SUPPORT([[:space:]]|$)' "$KSU_KCONFIG"; then
               echo "CONFIG_KSU_TOOLKIT_SUPPORT=y" >> "$DEFCONFIG"
             fi
-            # When SUSFS is disabled ("Disable SUSFS"), explicitly disable built-in SUSFS Kconfig defaults in AweYukiSU
+            # When SUSFS is disabled ("Disable SUSFS"), select the non-SUSFS hook choice so KSU_SUSFS stays unselected without breaking Bazel KernelConfig
             if ! ${{ inputs.enable_susfs }}; then
-              for sym in \
-                CONFIG_KSU_SUSFS \
-                CONFIG_KSU_SUSFS_SUS_PATH \
-                CONFIG_KSU_SUSFS_SUS_MOUNT \
-                CONFIG_KSU_SUSFS_SUS_KSTAT \
-                CONFIG_KSU_SUSFS_SPOOF_UNAME \
-                CONFIG_KSU_SUSFS_ENABLE_LOG \
-                CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-                CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-                CONFIG_KSU_SUSFS_OPEN_REDIRECT \
-                CONFIG_KSU_SUSFS_SUS_MAP \
-                CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER; do
-                if [ -f "$KSU_KCONFIG" ] && grep -qE "^[[:space:]]*(menuconfig|config)[[:space:]]+${sym#CONFIG_}([[:space:]]|$)" "$KSU_KCONFIG"; then
-                  echo "${sym}=n" >> "$DEFCONFIG"
-                fi
-              done
+              if [ -f "$KSU_KCONFIG" ] && grep -qE '^[[:space:]]*(menuconfig|config)[[:space:]]+KSU_TRACEPOINT_HOOK([[:space:]]|$)' "$KSU_KCONFIG"; then
+                echo "CONFIG_KSU_TRACEPOINT_HOOK=y" >> "$DEFCONFIG"
+              fi
             fi
           fi
 
