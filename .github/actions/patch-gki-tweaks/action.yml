@@ -1,0 +1,32 @@
+name: "Apply GKI Performance & Power Tweaks"
+description: "Apply KMI-safe GKI performance, power, F2FS/EXT4, and log-spam reduction patches"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Apply GKI tweak patches
+      shell: bash
+      working-directory: ${{ env.KERNEL_ROOT }}/common
+      run: |
+        set -euo pipefail
+        PATCH_DIR="$GITHUB_WORKSPACE/patches/gki-tweaks"
+        if [ ! -d "$PATCH_DIR" ]; then
+          echo "No GKI tweak patches directory found, skipping."
+          exit 0
+        fi
+
+        APPLIED=0
+        SKIPPED=0
+        for p in "$PATCH_DIR"/*.patch; do
+          [ -f "$p" ] || continue
+          name=$(basename "$p")
+          if patch -p1 --forward --dry-run < "$p" >/dev/null 2>&1; then
+            patch -p1 --forward --no-backup-if-mismatch < "$p" >/dev/null
+            APPLIED=$((APPLIED + 1))
+            echo "  applied: $name"
+          else
+            SKIPPED=$((SKIPPED + 1))
+            echo "  skipped (context mismatch or already applied): $name"
+          fi
+        done
+        echo "GKI tweaks: ${APPLIED} applied, ${SKIPPED} skipped"

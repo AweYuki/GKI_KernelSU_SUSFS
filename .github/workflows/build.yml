@@ -592,6 +592,9 @@ jobs:
           use_perf: ${{ inputs.use_perf }}
           allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
 
+      - name: Apply GKI performance and power tweaks
+        uses: ./.github/actions/patch-gki-tweaks
+
       - name: Configure kernel options
         working-directory: ${{ env.KERNEL_ROOT }}
         run: |
